@@ -16,6 +16,7 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "ky": "^2.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
