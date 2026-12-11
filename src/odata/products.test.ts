@@ -1,17 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchProducts } from "./products.js";
+import { getProduct, searchProducts, type ProductSearch } from "./products.js";
 
 afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-async function requestUrlFor(...args: Parameters<typeof fetchProducts>): Promise<URL> {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-        new Response('{"value":[]}', { status: 200 }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
+const defaults: ProductSearch = { includeDiscontinued: false, top: 10, skip: 0 };
 
-    await fetchProducts(...args);
+/** Fakes Northwind's Products response: `returned` rows out of `total` matches. */
+function stubNorthwind(total: number, returned: number) {
+    const value = Array.from({ length: returned }, (_, i) => ({
+        "@odata.etag": 'W/"1,1"',
+        ProductID: i + 1,
+        ProductName: `Product ${i + 1}`,
+        UnitPrice: 18,
+        Category: { CategoryName: "Beverages" },
+    }));
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ "@odata.count": total, value }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+}
+
+async function requestUrlFor(search: Partial<ProductSearch>): Promise<URL> {
+    const fetchMock = stubNorthwind(0, 0);
+
+    await searchProducts({ ...defaults, ...search });
 
     const request = fetchMock.mock.calls[0]?.[0];
     if (!(request instanceof Request)) {
@@ -20,18 +33,68 @@ async function requestUrlFor(...args: Parameters<typeof fetchProducts>): Promise
     return new URL(request.url);
 }
 
-describe("fetchProducts filters", () => {
+describe("searchProducts query", () => {
     it("builds filters from validated criteria and escapes OData quotes", async () => {
-        const url = await requestUrlFor({ name: "Bob's Chai", maxPrice: 20 });
+        const url = await requestUrlFor({ name: "Bob's Chai", categoryId: 1, maxPrice: 20 });
 
         expect(url.searchParams.get("$filter")).toBe(
-            "contains(ProductName,'Bob''s Chai') and UnitPrice le 20",
+            "contains(ProductName,'Bob''s Chai') and CategoryID eq 1 and UnitPrice le 20 and Discontinued eq false",
         );
     });
 
-    it("omits $filter when no criteria are provided", async () => {
-        const url = await requestUrlFor();
+    it("excludes discontinued products by default", async () => {
+        const url = await requestUrlFor({});
+
+        expect(url.searchParams.get("$filter")).toBe("Discontinued eq false");
+    });
+
+    it("omits $filter when there are no criteria and discontinued products are included", async () => {
+        const url = await requestUrlFor({ includeDiscontinued: true });
 
         expect(url.searchParams.has("$filter")).toBe(false);
+    });
+
+    it("pages in a stable order and asks for the total count", async () => {
+        const url = await requestUrlFor({ top: 5, skip: 10 });
+
+        expect(Object.fromEntries(url.searchParams)).toMatchObject({
+            $top: "5",
+            $skip: "10",
+            $orderby: "ProductID",
+            $count: "true",
+        });
+    });
+});
+
+describe("searchProducts result", () => {
+    it("renames Northwind fields and drops OData annotations", async () => {
+        stubNorthwind(1, 1);
+
+        const result = await searchProducts(defaults);
+
+        expect(result.products).toEqual([{ id: 1, name: "Product 1", unitPrice: 18, category: "Beverages" }]);
+    });
+
+    it.each([
+        // total, skip, returned, expected nextSkip
+        [12, 0, 10, 10],
+        [12, 10, 2, null],
+        [10, 0, 10, null],
+        [0, 0, 0, null],
+        [12, 50, 0, null],
+    ])("total %i, skip %i, %i returned: nextSkip is %s", async (total, skip, returned, nextSkip) => {
+        stubNorthwind(total, returned);
+
+        const result = await searchProducts({ ...defaults, skip });
+
+        expect(result).toMatchObject({ total, nextSkip });
+    });
+});
+
+describe("getProduct", () => {
+    it("returns undefined when Northwind has no product with that ID", async () => {
+        vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 404 })));
+
+        await expect(getProduct(999)).resolves.toBeUndefined();
     });
 });

@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { odataGet, odataString } from "./client.js";
+
+const anyJson = z.unknown();
 
 afterEach(() => {
     vi.useRealTimers();
@@ -16,7 +19,7 @@ describe("odataGet retries", () => {
             .mockResolvedValueOnce(new Response('{"value":[]}', { status: 200 }));
         vi.stubGlobal("fetch", fetchMock);
 
-        const result = odataGet("Products");
+        const result = odataGet("Products", {}, anyJson);
         await vi.runAllTimersAsync();
 
         await expect(result).resolves.toEqual({ value: [] });
@@ -31,7 +34,7 @@ describe("odataGet retries", () => {
             .mockResolvedValueOnce(new Response('{"value":[]}', { status: 200 }));
         vi.stubGlobal("fetch", fetchMock);
 
-        const result = odataGet("Products");
+        const result = odataGet("Products", {}, anyJson);
         await vi.runAllTimersAsync();
 
         await expect(result).resolves.toEqual({ value: [] });
@@ -44,7 +47,7 @@ describe("odataGet retries", () => {
         const fetchMock = vi.fn(async () => new Response("", { status: 503, statusText: "Service Unavailable" }));
         vi.stubGlobal("fetch", fetchMock);
 
-        const result = expect(odataGet("Products")).rejects.toThrow("503 Service Unavailable");
+        const result = expect(odataGet("Products", {}, anyJson)).rejects.toThrow("503 Service Unavailable");
         await vi.runAllTimersAsync();
 
         await result;
@@ -61,7 +64,7 @@ describe("odataGet retries", () => {
             .mockResolvedValueOnce(new Response('{"value":[]}', { status: 200 }));
         vi.stubGlobal("fetch", fetchMock);
 
-        const result = odataGet("Products");
+        const result = odataGet("Products", {}, anyJson);
 
         await vi.advanceTimersByTimeAsync(expectedDelay - 1);
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -78,7 +81,7 @@ describe("odataGet retries", () => {
         const fetchMock = vi.fn(async () => new Response("", { status, statusText }));
         vi.stubGlobal("fetch", fetchMock);
 
-        await expect(odataGet("Products")).rejects.toThrow(`${status} ${statusText}`);
+        await expect(odataGet("Products", {}, anyJson)).rejects.toThrow(`${status} ${statusText}`);
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

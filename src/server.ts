@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerEcho } from "./tools/echo.js";
+import { registerGetProduct } from "./tools/get-product.js";
+import { registerListCategories } from "./tools/list-categories.js";
 import { registerSearchProducts } from "./tools/search-products.js";
 
 /** Builds the server with every tool registered. Transport-agnostic: stdio, HTTP and tests all call this. */
@@ -9,8 +10,9 @@ export function createServer(): McpServer {
         version: "0.0.0",
     });
 
-    registerEcho(server);
+    registerListCategories(server);
     registerSearchProducts(server);
+    registerGetProduct(server);
 
     return server;
 }
