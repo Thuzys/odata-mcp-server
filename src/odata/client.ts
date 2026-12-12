@@ -1,4 +1,4 @@
-import ky, { type StandardSchemaV1, type StandardSchemaV1InferOutput } from "ky";
+import ky, { HTTPError, type StandardSchemaV1, type StandardSchemaV1InferOutput } from "ky";
 
 /** OData string literal: wraps in quotes and escapes `'` as `''`. Use for every user-supplied string in $filter. */
 export function odataString(value: string): string {
@@ -35,4 +35,25 @@ export function odataGet<Schema extends StandardSchemaV1>(
     schema: Schema,
 ): Promise<StandardSchemaV1InferOutput<Schema>> {
     return northwind.get(path, { searchParams: params }).json(schema);
+}
+
+/** Like odataGet for one entity by key, e.g. `Products(1)`: `undefined` when it doesn't exist (404). */
+export async function odataGetEntity<Schema extends StandardSchemaV1>(
+    path: string,
+    params: Record<string, string>,
+    schema: Schema,
+): Promise<StandardSchemaV1InferOutput<Schema> | undefined> {
+    try {
+        return await odataGet(path, params, schema);
+    } catch (error) {
+        if (error instanceof HTTPError && error.response.status === 404) {
+            return undefined;
+        }
+        throw error;
+    }
+}
+
+/** The `skip` for the next page of a paged search, or null when this page is the last. */
+export function nextSkip(skip: number, returned: number, total: number): number | null {
+    return returned > 0 && skip + returned < total ? skip + returned : null;
 }

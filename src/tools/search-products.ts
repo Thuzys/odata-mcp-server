@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { jsonResult, withErrorHandling } from "../middleware.js";
 import { searchProducts } from "../odata/products.js";
+import { pageInput, pageOutput, searchText } from "./shared.js";
 
 export function registerSearchProducts(server: McpServer): void {
     server.registerTool(
@@ -16,9 +17,7 @@ export function registerSearchProducts(server: McpServer): void {
                 "Each product has id, name, unitPrice (Northwind does not state a currency) and category name. " +
                 "For stock, packaging and supplier, call get_product with the product's id.",
             inputSchema: {
-                name: z.string().trim().min(1).max(100)
-                    .regex(/^[\p{L}\p{N} '.,&-]+$/u, "Use only letters, numbers, spaces and ' . , & -")
-                    .optional()
+                name: searchText.optional()
                     .describe("Case-insensitive part of the product name, e.g. 'chai' or 'sauce'."),
                 categoryId: z.number().int().positive().optional()
                     .describe("Only products in this category. Get valid IDs from list_categories."),
@@ -26,15 +25,10 @@ export function registerSearchProducts(server: McpServer): void {
                     .describe("Only products with a unit price at or below this amount."),
                 includeDiscontinued: z.boolean().default(false)
                     .describe("Also return products that are no longer sold."),
-                top: z.number().int().min(1).max(20).default(10)
-                    .describe("Page size: how many products to return, 1 to 20."),
-                skip: z.number().int().min(0).default(0)
-                    .describe("How many matching products to skip. Use nextSkip from the previous result to get the next page."),
+                ...pageInput,
             },
             outputSchema: {
-                total: z.number().int().describe("How many products match the filters, across all pages."),
-                nextSkip: z.number().int().nullable()
-                    .describe("Pass as skip to get the next page; null when this is the last page."),
+                ...pageOutput,
                 products: z.array(z.object({
                     id: z.number().int().describe("Pass to get_product for details."),
                     name: z.string(),

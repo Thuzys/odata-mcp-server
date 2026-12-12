@@ -1,6 +1,5 @@
-import { HTTPError } from "ky";
 import { z } from "zod";
-import { odataGet, odataString } from "./client.js";
+import { nextSkip, odataGet, odataGetEntity, odataString } from "./client.js";
 
 // ponytail: schemas follow Northwind's live data (no nulls), not $metadata's nullable flags; a null fails as an unexpected response.
 
@@ -43,6 +42,36 @@ const ProductDetail = z.object({
     supplier: { id: p.Supplier.SupplierID, companyName: p.Supplier.CompanyName, country: p.Supplier.Country },
 }));
 
+/** A price as exact integer cents. More than 2 decimals is unexpected data, not something to round away silently. */
+const PriceCents = z.number().transform((price, ctx) => {
+    const cents = Math.round(price * 100);
+    if (Math.abs(cents - price * 100) > 1e-6) {
+        ctx.addIssue({ code: "custom", message: `Price ${price} has more than 2 decimals.` });
+        return z.NEVER;
+    }
+    return cents;
+});
+
+const ProductsForOrder = z.object({
+    // Northwind returns at most 20 rows per response; a nextLink means some products were cut off and would look missing.
+    "@odata.nextLink": z.never().optional(),
+    value: z.array(
+        z.object({
+            ProductID: z.number(),
+            ProductName: z.string(),
+            UnitPrice: PriceCents,
+            UnitsInStock: z.number(),
+            Discontinued: z.boolean(),
+        }).transform((p) => ({
+            id: p.ProductID,
+            name: p.ProductName,
+            unitPriceCents: p.UnitPrice,
+            unitsInStock: p.UnitsInStock,
+            discontinued: p.Discontinued,
+        })),
+    ),
+});
+
 export interface ProductSearch {
     name?: string;
     categoryId?: number;
@@ -82,25 +111,23 @@ export async function searchProducts(search: ProductSearch) {
 
     const page = await odataGet("Products", params, ProductPage);
     const total = page["@odata.count"];
-    const nextSkip = search.skip + page.value.length;
-    return {
-        total,
-        nextSkip: page.value.length > 0 && nextSkip < total ? nextSkip : null,
-        products: page.value,
-    };
+    return { total, nextSkip: nextSkip(search.skip, page.value.length, total), products: page.value };
 }
 
 /** One product with its category and supplier, or `undefined` if no product has this ID. */
-export async function getProduct(id: number) {
-    try {
-        return await odataGet(`Products(${id})`, {
-            $select: "ProductID,ProductName,UnitPrice,QuantityPerUnit,UnitsInStock,UnitsOnOrder,Discontinued",
-            $expand: "Category($select=CategoryID,CategoryName),Supplier($select=SupplierID,CompanyName,Country)",
-        }, ProductDetail);
-    } catch (error) {
-        if (error instanceof HTTPError && error.response.status === 404) {
-            return undefined;
-        }
-        throw error;
-    }
+export function getProduct(id: number) {
+    return odataGetEntity(`Products(${id})`, {
+        $select: "ProductID,ProductName,UnitPrice,QuantityPerUnit,UnitsInStock,UnitsOnOrder,Discontinued",
+        $expand: "Category($select=CategoryID,CategoryName),Supplier($select=SupplierID,CompanyName,Country)",
+    }, ProductDetail);
+}
+
+/** The products with these IDs (at most 20), in one call. IDs that don't exist are simply absent from the result. */
+export async function getProductsForOrder(ids: number[]) {
+    const { value } = await odataGet("Products", {
+        $select: "ProductID,ProductName,UnitPrice,UnitsInStock,Discontinued",
+        // Northwind speaks OData 4.0, which has no `in` operator.
+        $filter: ids.map((id) => `ProductID eq ${id}`).join(" or "),
+    }, ProductsForOrder);
+    return value;
 }
