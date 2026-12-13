@@ -1,5 +1,6 @@
+import { SchemaValidationError } from "ky";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getProduct, searchProducts, type ProductSearch } from "./products.js";
+import { getProduct, getProductsForOrder, searchProducts, type ProductSearch } from "./products.js";
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -96,5 +97,16 @@ describe("getProduct", () => {
         vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 404 })));
 
         await expect(getProduct(999)).resolves.toBeUndefined();
+    });
+});
+
+describe("getProductsForOrder", () => {
+    it("treats a cut-off response as unexpected data, instead of reporting the missing products as unknown", async () => {
+        vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+            "@odata.nextLink": "Products?$skip=20",
+            value: [],
+        })));
+
+        await expect(getProductsForOrder([1])).rejects.toBeInstanceOf(SchemaValidationError);
     });
 });
